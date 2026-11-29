@@ -37,6 +37,8 @@ class NimClient(LLMClient):
         Sampling temperature.
     max_retries:
         Maximum retry attempts.
+    timeout:
+        Request timeout in seconds (default: ``120.0``).
     """
 
     def __init__(
@@ -46,12 +48,14 @@ class NimClient(LLMClient):
         temperature: float = 0.2,
         max_retries: int = 3,
         persistence: PersistenceManager | None = None,
+        timeout: float = 120.0,
     ) -> None:
         super().__init__(
             model=model,
             temperature=temperature,
             max_retries=max_retries,
             persistence=persistence,
+            timeout=timeout,
         )
         self.api_key = (
             api_key
@@ -69,7 +73,7 @@ class NimClient(LLMClient):
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(timeout=120.0)
+            self._client = httpx.AsyncClient(timeout=self.timeout)
         return self._client
 
     async def aclose(self) -> None:
