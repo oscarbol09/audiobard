@@ -101,7 +101,7 @@ def read_voice_names(path: Path) -> list[str]:
 
     try:
         with np.load(path) as data:
-            names = data["voices"]
+            names = data["voices"] if "voices" in data.files else data.files
     except Exception as exc:
         logger.warning("Could not read Kokoro voices from %s: %s", path, exc)
         return []
