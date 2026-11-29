@@ -109,3 +109,97 @@ async def test_nim_client_http_status_error() -> None:
         respx.post(_NIM_URL).respond(status_code=500, text="Internal Server Error")
         with pytest.raises(RuntimeError, match=r"NVIDIA NIM API error \(HTTP 500\)"):
             await client._raw_call("Hello", DummySchema.model_json_schema())
+
+
+@pytest.mark.asyncio
+async def test_nim_client_default_timeout() -> None:
+    client = NimClient(api_key="test-nim-key")
+
+    assert client.timeout == 120.0
+
+
+@pytest.mark.asyncio
+async def test_nim_client_custom_timeout() -> None:
+    client = NimClient(
+        api_key="test-nim-key",
+        timeout=600.0,
+    )
+
+    assert client.timeout == 600.0
+
+
+@pytest.mark.asyncio
+async def test_nim_client_uses_configured_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = NimClient(
+        api_key="test-nim-key",
+        timeout=600.0,
+    )
+
+    original_async_client = httpx.AsyncClient
+    captured_timeouts: list[float] = []
+
+    def capturing_async_client(*args, **kwargs):
+        captured_timeouts.append(kwargs["timeout"])
+        return original_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        capturing_async_client,
+    )
+
+    mock_resp = {
+        "choices": [
+            {"message": {"content": '{"name": "Alice", "age": 30}'}}
+        ]
+    }
+
+    with respx.mock:
+        respx.post(_NIM_URL).respond(status_code=200, json=mock_resp)
+
+        result = await client._raw_call(
+            "Hello",
+            DummySchema.model_json_schema(),
+        )
+
+    assert json.loads(result) == {"name": "Alice", "age": 30}
+    assert len(captured_timeouts) == 1
+    assert captured_timeouts[0] == 600.0
+
+
+@pytest.mark.asyncio
+async def test_nim_client_uses_default_http_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = NimClient(api_key="test-nim-key")
+
+    original_async_client = httpx.AsyncClient
+    captured_timeouts: list[float] = []
+
+    def capturing_async_client(*args, **kwargs):
+        captured_timeouts.append(kwargs["timeout"])
+        return original_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        capturing_async_client,
+    )
+
+    mock_resp = {
+        "choices": [
+            {"message": {"content": '{"name": "Alice", "age": 30}'}}
+        ]
+    }
+
+    with respx.mock:
+        respx.post(_NIM_URL).respond(status_code=200, json=mock_resp)
+
+        await client._raw_call(
+            "Hello",
+            DummySchema.model_json_schema(),
+        )
+
+    assert captured_timeouts[0] == 120.0
