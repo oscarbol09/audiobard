@@ -55,5 +55,6 @@ flowchart TD
 
 ### 6. Assembly & Mastering
 - Normalizes volume across distinct voices to prevent loudness jumping.
+- Leaves sample-peak headroom before MP3 encoding. Loud transients are limited on the FFmpeg path; the fallback caps the gain. The result can therefore sit below the loudness target.
 - Injects configurable silence gaps between narrator descriptions and spoken lines.
 - Exports to standalone `.mp3` or chapter-tagged `.m4b`.
