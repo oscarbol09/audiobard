@@ -997,3 +997,55 @@ async def test_concatenate_falls_back_when_streaming_fails() -> None:
 
     segment = AudioSegment.from_file(io.BytesIO(out_bytes), format="mp3")
     assert abs(len(segment) - 450) < 100
+
+
+@pytest.mark.parametrize("streaming", [True, False], ids=["streaming", "fallback"])
+def test_normalization_keeps_headroom_for_loud_transients(
+    streaming: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run the real MP3 audio path with quiet audio and a brief loud burst."""
+    import numpy as np
+
+    ffmpeg = find_ffmpeg()
+    if ffmpeg is None:
+        pytest.skip("FFmpeg is not installed")
+
+    rate = 24000
+    t = np.arange(4 * rate) / rate
+    envelope = np.full_like(t, 0.025)
+    burst = (t >= 1.78) & (t < 1.83)
+    envelope[burst] += 0.77 * np.sin(np.pi * (t[burst] - 1.78) / 0.05) ** 2
+    pcm = (envelope * np.sin(2 * np.pi * 490 * t)).astype("<f4")
+    source = subprocess.run(
+        [
+            ffmpeg, "-v", "error", "-f", "f32le", "-ar", str(rate), "-ac", "1",
+            "-i", "pipe:0", "-c:a", "libmp3lame", "-q:a", "2", "-f", "mp3", "pipe:1",
+        ],
+        input=pcm.tobytes(),
+        capture_output=True,
+        check=True,
+    ).stdout
+
+    if not streaming:
+        monkeypatch.setattr(processor_module, "find_ffmpeg", lambda: None)
+    audio = AudioProcessor()
+    clip = _neutral_clip(source, duration_ms=4000)
+    if streaming:
+        with patch.object(audio, "_concatenate_in_memory", side_effect=AssertionError):
+            output = asyncio.run(audio.concatenate([clip]))
+    else:
+        output = asyncio.run(audio.concatenate([clip]))
+
+    # Float decoding reveals overshoot that integer PCM would clip during decode.
+    decoded = subprocess.run(
+        [ffmpeg, "-v", "error", "-i", "pipe:0", "-f", "f32le", "pipe:1"],
+        input=output,
+        capture_output=True,
+        check=True,
+    ).stdout
+    samples = np.frombuffer(decoded, dtype="<f4")
+    assert 4.2 <= len(samples) / rate <= 4.4
+    assert np.max(np.abs(samples)) < 0.95
+    if streaming:
+        # Limiting one burst should not turn down the quiet parts as well.
+        assert np.max(np.abs(samples[rate // 2:rate])) > 0.06
