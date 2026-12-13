@@ -147,6 +147,19 @@ class PiperProvider(TTSProvider):
             logger.error("Failed to load voices from %s: %s", path, exc)
             return []
 
+    async def synthesize(
+        self,
+        text: str,
+        voice: Voice,
+        emotion: Emotion,
+        rate: float = 1.0,
+        pitch: float = 1.0,
+    ) -> bytes:
+        """Send one line to Piper so it produces a single WAV for the whole clip."""
+        # Normalize before cache lookup to avoid reusing truncated multiline clips.
+        text = re.sub(r"[\r\n]+", " ", text)
+        return await super().synthesize(text, voice, emotion, rate, pitch)
+
     async def _synthesize_raw(
         self,
         text: str,
