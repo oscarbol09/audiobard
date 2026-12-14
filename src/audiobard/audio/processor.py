@@ -207,6 +207,9 @@ _STREAM_DEFAULT_RATE = 24000
 _STREAM_DEFAULT_CHANNELS = 1
 _STREAM_MAX_CHANNELS = 2
 
+# Reserve sample-peak headroom in the PCM sent to the lossy MP3 encoder.
+_NORMALIZATION_PEAK_DBFS = -1.0
+
 _ASTATS_OVERALL_RMS = re.compile(r"RMS level dB:\s*(-?inf|[-\d.]+)")
 _VOLUMEDETECT_MEAN = re.compile(r"mean_volume:\s*(-?inf|[-\d.]+) dB")
 
@@ -471,7 +474,13 @@ class AudioProcessor:
             str(channels),
         ]
         if gain_db is not None:
-            args += ["-af", f"volume={gain_db:.2f}dB"]
+            peak = 10 ** (_NORMALIZATION_PEAK_DBFS / 20)
+            # The limiter works in linear amplitude. Disable its automatic
+            # makeup gain and compensate for the lookahead delay.
+            args += [
+                "-af",
+                f"volume={gain_db:.2f}dB,alimiter=limit={peak:.8f}:level=0:latency=1",
+            ]
         args += ["-f", "mp3", "-c:a", "libmp3lame", "-q:a", "2", str(destination)]
         completed = subprocess.run(args, capture_output=True, check=False)
         if completed.returncode != 0:
@@ -533,9 +542,13 @@ class AudioProcessor:
         raw_data = b"".join(s.raw_data for s in synced)
         combined = synced[0]._spawn(raw_data)
 
-        # Normalize volume to target dBFS (default -16 dBFS approx -16 LUFS for speech)
+        # Without the streaming limiter, constrain the gain before applying
+        # it to integer PCM so a loud transient cannot saturate the samples.
         if combined.dBFS != float("-inf"):
-            gain_change = self.target_dbfs - combined.dBFS
+            gain_change = min(
+                self.target_dbfs - combined.dBFS,
+                _NORMALIZATION_PEAK_DBFS - combined.max_dBFS,
+            )
             combined = combined.apply_gain(gain_change)
 
         out = io.BytesIO()
