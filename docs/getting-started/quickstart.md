@@ -38,6 +38,13 @@ audiobard voices --locale en_US
 audiobard voices --locale es_ES
 ```
 
+To try a Piper voice, pass a short sample with `--text`. AudioBard replaces line
+breaks with spaces so Piper reads the whole sample in one clip.
+
+```bash
+audiobard voices test --provider piper --voice en_US-amy-medium --text "Hello there."
+```
+
 ### 4. Inspecting Cache & Statistics
 Check your disk cache hit rate and saved synthesis time:
 ```bash

@@ -151,6 +151,38 @@ async def test_piper_synthesize_raw(mock_subproc: AsyncMock, mock_which: AsyncMo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("First.\nSecond.", "First. Second."),
+        ("Uno.\r\nDos.\r\n\r\n¡Tres!", "Uno. Dos. ¡Tres!"),
+        ("First.\rSecond.", "First. Second."),
+        ("One  line.", "One  line."),
+    ],
+)
+async def test_piper_sends_one_line_per_clip(tmp_path: Path, text: str, expected: str) -> None:
+    """Piper emits a separate WAV for each stdin line, but we decode only one."""
+    config = AudioBardConfig(cache_dir=tmp_path, db_path=tmp_path / "test.db")
+    provider = PiperProvider(config)
+    voice = Voice(id="v1", locale="en_US", gender=GenderHint.MALE, age=AgeHint.ADULT)
+    proc = AsyncMock(returncode=0)
+    proc.communicate.return_value = (b"wav", b"")
+
+    with (
+        patch("audiobard.tts.piper_provider.find_piper", return_value="piper"),
+        patch.object(provider, "_ensure_model", return_value=tmp_path / "v1.onnx"),
+        patch("asyncio.create_subprocess_exec", return_value=proc) as spawn,
+        patch("audiobard.tts.piper_provider._wav_to_mp3", return_value=b"mp3"),
+    ):
+        assert await provider.synthesize(text, voice, Emotion.NEUTRAL) == b"mp3"
+        proc.communicate.assert_awaited_once_with(expected.encode("utf-8"))
+
+        # The equivalent single-line sample should reuse the same cache entry.
+        assert await provider.synthesize(expected, voice, Emotion.NEUTRAL) == b"mp3"
+        spawn.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_piper_list_voices_missing_pool(tmp_path: Path) -> None:
     config = AudioBardConfig(
         cache_dir=tmp_path,
