@@ -12,6 +12,7 @@ adds an entry under the relevant section, in the same commit as the change.
 ### Fixed
 
 - Normalize embedded line breaks before Piper synthesis and cache lookup so multiline input produces a single audio clip (#150).
+- Prevent loud transients from clipping during audio normalization by leaving peak headroom before MP3 encoding (#149).
 - Resample clips with mismatched sample rates before the concat demuxer so volume normalization measures the full audio stream (#148).
 - Render punctuation-only paragraphs and scene dividers as silence in Edge TTS to prevent empty stream errors (#152).
 - Ensure destination parent directory exists before beginning M4B export in `AudioProcessor.export_m4b` (#120).
