@@ -1,6 +1,6 @@
 """EPUB parser using ebooklib with regex-based HTML stripping.
 
-- Extracts chapters via spine metadata (preserves reading order).
+- Extracts chapters in spine order and groups split chapter continuations.
 - Skips common frontmatter / backmatter (cover, title, toc, index, …).
 - Strips HTML tags and normalises whitespace.
 - Marks ``is_dialog`` using the same heuristic as :class:`TextParser`.
@@ -12,8 +12,11 @@ import html
 import io
 import re
 import zipfile
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+from posixpath import normpath
 from typing import TYPE_CHECKING, cast
+from urllib.parse import unquote
 
 from audiobard.models import Paragraph
 from audiobard.parser.base import BookParser
@@ -27,18 +30,39 @@ _MAX_RATIO_FILE_SIZE = 10 * 1024 * 1024     # 10 MB
 _MAX_COMPRESSION_RATIO = 100.0
 
 # Spine items whose ``idref`` or file name suggests they are not body chapters.
-# Note: Calibre splits chapters into "index_split_XXX.html", so we use negative lookahead
-# to ensure we don't accidentally skip actual book content!
+# Keep numbered index split files, which can contain chapter text.
 _SKIP_ID_PATTERNS = re.compile(
-    r"(cover|title|toc|nav|index(?!_split)|coloph|copyright|dedic|epigraph|preface|about)",
+    r"(cover|title|toc|nav|index(?!_split|_part[0-9])|coloph|copyright|dedic|epigraph|"
+    r"preface|about)",
     re.IGNORECASE,
 )
+
+_SPLIT_FILE = re.compile(r"(.+_(?:split_|part))[0-9]+(\.(?:xhtml|html?))", re.IGNORECASE)
+_CHAPTER_HEADING = re.compile(r"<h[12](?=[\s/>])", re.IGNORECASE)
 
 # HTML tags we want to convert to newlines before stripping (block-level breaks).
 _BLOCK_TAGS = re.compile(r"</?(?:p|div|h[1-6]|li|tr)[^>]*>|<br\s*/?>", re.IGNORECASE)
 
 # <script>/<style> blocks whose *contents* (CSS rules, JS) must not survive as narrated text.
 _SCRIPT_STYLE_BLOCKS = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+
+
+def _toc_documents(entries: Iterable[object]) -> Iterator[str]:
+    """Yield document paths from the EPUB's possibly nested TOC."""
+    for entry in entries:
+        if isinstance(entry, (tuple, list)):
+            yield from _toc_documents(entry)
+            continue
+        href = getattr(entry, "href", None)
+        if isinstance(href, str):
+            path = href.split("#", 1)[0]
+            if path:
+                yield normpath(unquote(path))
+
+
+def _has_chapter_heading(raw_html: str) -> bool:
+    markup = re.sub(r"<!--.*?-->", "", raw_html, flags=re.DOTALL)
+    return _CHAPTER_HEADING.search(_SCRIPT_STYLE_BLOCKS.sub("", markup)) is not None
 
 
 def _html_to_text(raw_html: str) -> str:
@@ -224,7 +248,9 @@ class EpubParser(BookParser):
         self._extract_metadata(book, ebooklib)
 
         paragraphs: list[Paragraph] = []
-        chapter_idx = 0
+        toc_documents = set(_toc_documents(getattr(book, "toc", ()) or ()))
+        previous_split_group: tuple[str, ...] | None = None
+        chapter_idx = -1
         global_index = 0
 
         items = []
@@ -254,12 +280,24 @@ class EpubParser(BookParser):
             if _SKIP_ID_PATTERNS.search(item_id) or _SKIP_ID_PATTERNS.search(file_name):
                 continue
 
-            html = item.get_content().decode("utf-8", errors="replace")
-            plain = _html_to_text(html)
+            raw_html = item.get_content().decode("utf-8", errors="replace")
+            plain = _html_to_text(raw_html)
             blocks = _split_paragraphs(plain)
 
             if not blocks:
                 continue  # empty spine item
+
+            document_path = normpath(unquote(file_name))
+            split_match = _SPLIT_FILE.fullmatch(document_path)
+            split_group = split_match.groups() if split_match else None
+            if (
+                split_group is None
+                or split_group != previous_split_group
+                or document_path in toc_documents
+                or _has_chapter_heading(raw_html)
+            ):
+                chapter_idx += 1
+            previous_split_group = split_group
 
             for block in blocks:
                 p = Paragraph(
@@ -270,8 +308,6 @@ class EpubParser(BookParser):
                 )
                 paragraphs.append(p)
                 global_index += 1
-
-            chapter_idx += 1
 
         self._paragraphs = paragraphs
         return paragraphs
