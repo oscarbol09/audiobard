@@ -87,9 +87,9 @@ _CHAPTER_HEAD = re.compile(
 _DIALOG_OPEN = re.compile(
     r"""
     (?:
-        ^[\u201c"«]           |   # curly/guillemet open quote at start
+        ^[\u201c\u201e"«»]    |   # curly/guillemet open quote at start
         ^["']                 |   # straight quote at start
-        ^[—–]\s              |   # em/en-dash speech line
+        ^[—–](?:\s|[¿¡]|[^\W\d_]) |   # space, inverted punctuation or Unicode letter
         \s[\u201c"«]          |   # curly quote mid-paragraph
         ["'][^"']{1,200}["']  |   # matched straight quotes (short enough)
         \u201c[^\u201c\u201d]{1,200}\u201d # matched curly quotes (short enough)
