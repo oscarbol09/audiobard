@@ -122,6 +122,7 @@ class AudioBardConfig(BaseSettings):
     llm_model: str = "qwen2.5:7b"
     llm_base_url: str = "http://localhost:11434"
     llm_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    llm_timeout: float = Field(default=120.0, gt=0.0, le=2000.0)
     llm_max_retries: int = Field(default=3, ge=1, le=10)
     llm_semaphore: int = Field(default=4, ge=1, le=64, description="Max concurrent LLM calls")
     openrouter_api_key: str = ""

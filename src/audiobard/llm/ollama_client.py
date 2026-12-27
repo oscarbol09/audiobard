@@ -47,9 +47,9 @@ class OllamaClient(LLMClient):
             temperature=temperature,
             max_retries=max_retries,
             persistence=persistence,
+            timeout=timeout,
         )
         self.base_url = base_url
-        self.timeout = timeout
 
     async def _raw_call(self, prompt: str, schema: dict[str, Any]) -> str:
         """Send *prompt* to Ollama with ``format=schema`` for JSON mode."""

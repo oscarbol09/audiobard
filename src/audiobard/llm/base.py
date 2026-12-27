@@ -111,6 +111,8 @@ class LLMClient(ABC):
         Sampling temperature passed to the provider.
     max_retries:
         Number of attempts before giving up (includes the first try).
+    timeout:
+        Request timeout in seconds (default: ``120.0``).
     """
 
     def __init__(
@@ -119,9 +121,11 @@ class LLMClient(ABC):
         temperature: float = 0.2,
         max_retries: int = 3,
         persistence: PersistenceManager | None = None,
+        timeout: float = 120.0,
     ) -> None:
         self.model = model
         self.temperature = temperature
+        self.timeout = timeout
         self.max_retries = max_retries
         self._persistence = persistence
 

@@ -241,6 +241,11 @@ def generate(
         "--llm-temperature",
         help="Sampling temperature for LLM.",
     ),
+    llm_timeout: float | None = typer.Option(
+        None,
+        "--llm-timeout",
+        help="Timeout for LLM in seconds.",
+    ),
     log_level: str | None = typer.Option(
         None,
         "--log-level",
@@ -267,6 +272,8 @@ def generate(
         config_overrides["chunk_words"] = chunk_words
     if llm_temperature is not None:
         config_overrides["llm_temperature"] = llm_temperature
+    if llm_timeout is not None:
+        config_overrides["llm_timeout"] = llm_timeout
     if log_level is not None:
         config_overrides["log_level"] = log_level
 
