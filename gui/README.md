@@ -10,7 +10,7 @@ The official desktop frontend for AudioBard, powered by **Vue 3**, **Tauri v2**,
   - Configure **NVIDIA NIM** (`build.nvidia.com`), **OpenRouter**, **Google Gemini**, and **Ollama**.
   - Custom model preset pickers and custom model text inputs.
   - Native output folder browser and cache cleaner integration.
-- ⚡ **Real-Time Progress Feedback**: Progress bar polling synthesis updates from the Python FastAPI sidecar.
+- ⚡ **Real-Time Progress Feedback**: Progress bar polling synthesis updates from the Python FastAPI sidecar. User cancellation leaves a neutral cancelled state and stops the remaining batch instead of reporting a generation failure.
 - 📚 **Personal Audiobook Library**: Search, listen, or regenerate existing audiobooks.
 
 ## Project Structure
@@ -40,6 +40,9 @@ Run from project root or `gui/` directory:
 ```bash
 # Type check Vue SFCs without emitting JS
 npx vue-tsc --noEmit
+
+# Offline generation-state regression tests (mocked Tauri IPC)
+npm test
 
 # Build production bundle
 npm run build

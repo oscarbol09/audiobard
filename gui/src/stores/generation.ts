@@ -75,31 +75,42 @@ export const useGenerationStore = defineStore('generation', () => {
   const queueSummary = computed(() => summarize(queue.value))
 
   let progressInterval: number | null = null
+  let cancelledSession: string | null = null
+
+  function isCurrentSession(sid: string): boolean {
+    return sessionId.value === sid && cancelledSession !== sid
+  }
 
   async function cancelGeneration(): Promise<void> {
-    if (sessionId.value === null || !isGenerating.value) {
+    if (sessionId.value === null || !isGenerating.value || cancelledSession === sessionId.value) {
       return
     }
 
     const sid = sessionId.value
-    try {
-      await invoke("cancel_audiobook", { sessionId: sid })
-    } catch (e) {
-      const err = e instanceof Error ? e : new Error(String(e))
-      console.error("Cancel request failed:", err)
-    }
-
+    // Record the cancellation before awaiting IPC: generation may reject or a
+    // progress poll may finish before the cancel command is acknowledged.
+    cancelledSession = sid
     stopProgressPolling()
-    isGenerating.value = false
     stage.value = "cancelled"
     message.value = "Cancelled by user"
-    error.value = "Generation cancelled by user"
+    error.value = null
 
     const running = queue.value.find((item) => item.status === "running")
     if (running) {
       queue.value = markItem(queue.value, running.id, "cancelled")
     }
     queue.value = cancelPending(queue.value)
+
+    try {
+      await invoke("cancel_audiobook", { sessionId: sid })
+    } catch (e) {
+      const err = e instanceof Error ? e : new Error(String(e))
+      console.error("Cancel request failed:", err)
+    } finally {
+      // Keep a new generation disabled while cancellation is in flight, and
+      // do not modify a different session after a reset.
+      if (sessionId.value === sid) isGenerating.value = false
+    }
   }
 
   function setBookFile(file: File | null): void {
@@ -120,6 +131,7 @@ export const useGenerationStore = defineStore('generation', () => {
     error.value = null
     outputPath.value = null
     sessionId.value = null
+    cancelledSession = null
   }
 
   function stopProgressPolling(): void {
@@ -138,11 +150,12 @@ export const useGenerationStore = defineStore('generation', () => {
 
   async function pollOnce(): Promise<void> {
     const currentSession = sessionId.value
-    if (currentSession === null) return
+    if (currentSession === null || !isCurrentSession(currentSession)) return
     try {
       const update = await invoke<GenerationProgress>('get_generation_progress', {
         sessionId: currentSession,
       })
+      if (!isCurrentSession(currentSession)) return
       stage.value = update.stage
       progress.value = update.percent
       message.value = update.message
@@ -177,6 +190,9 @@ export const useGenerationStore = defineStore('generation', () => {
     }
 
     const sid = generateSessionId()
+    let activeSid = sid
+    const file = bookFile.value
+    cancelledSession = null
     sessionId.value = sid
     isGenerating.value = true
     progress.value = 0
@@ -185,42 +201,45 @@ export const useGenerationStore = defineStore('generation', () => {
     error.value = null
     outputPath.value = null
 
-    const fileName = bookFile.value.name
-    const base64 = await fileToBase64(bookFile.value)
-
-    const effectiveLlmProvider = settingsStore.settings.llmProvider
-    const effectiveTtsProvider = settingsStore.settings.ttsProvider
-    const effectiveLocale = settingsStore.settings.ttsLocale || 'en_US'
-    const effectiveModel = settingsStore.getEffectiveModel()
-
-    const args: GenerateAudiobookArgs = {
-      fileBase64: base64,
-      fileName,
-      locale: effectiveLocale,
-      ttsProvider: effectiveTtsProvider,
-      llmProvider: effectiveLlmProvider as LLMProvider,
-      llmModel: effectiveModel,
-      sessionId: sid,
-      outputFolder: settingsStore.settings.outputFolder || undefined,
-      openrouterApiKey: settingsStore.settings.openrouterApiKey,
-      geminiApiKey: settingsStore.settings.geminiApiKey,
-      nimApiKey: settingsStore.settings.nimApiKey,
-    }
-
-    startProgressPolling()
-
     try {
+      const base64 = await fileToBase64(file)
+      // Cancellation can happen even while the browser is reading the file.
+      if (!isCurrentSession(sid)) return
+
+      const effectiveLlmProvider = settingsStore.settings.llmProvider
+      const effectiveTtsProvider = settingsStore.settings.ttsProvider
+      const effectiveLocale = settingsStore.settings.ttsLocale || 'en_US'
+      const effectiveModel = settingsStore.getEffectiveModel()
+
+      const args: GenerateAudiobookArgs = {
+        fileBase64: base64,
+        fileName: file.name,
+        locale: effectiveLocale,
+        ttsProvider: effectiveTtsProvider,
+        llmProvider: effectiveLlmProvider as LLMProvider,
+        llmModel: effectiveModel,
+        sessionId: sid,
+        outputFolder: settingsStore.settings.outputFolder || undefined,
+        openrouterApiKey: settingsStore.settings.openrouterApiKey,
+        geminiApiKey: settingsStore.settings.geminiApiKey,
+        nimApiKey: settingsStore.settings.nimApiKey,
+      }
+
+      startProgressPolling()
       const result = await invoke<string>('generate_audiobook', toInvokeArgs(args))
+      if (!isCurrentSession(sid)) return
       const parsed = JSON.parse(result) as GenerationResult
       outputPath.value = parsed.output_path
-      sessionId.value = parsed.session_id || sid
+      activeSid = parsed.session_id || sid
+      sessionId.value = activeSid
     } catch (e) {
+      if (!isCurrentSession(sid)) return
       const err = e instanceof Error ? e : new Error(String(e))
       error.value = err.message
       stage.value = 'error'
       throw err
     } finally {
-      isGenerating.value = false
+      if (isCurrentSession(activeSid)) isGenerating.value = false
     }
   }
 
@@ -259,6 +278,7 @@ export const useGenerationStore = defineStore('generation', () => {
         setBookFile(item.file)
         try {
           await startGeneration()
+          if (queue.value.some((entry) => entry.id === itemId && entry.status === "cancelled")) break
           queue.value = markItem(queue.value, itemId, "done")
         } catch (e) {
           const cancelled = queue.value.some(
