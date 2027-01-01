@@ -61,7 +61,7 @@ async function onCancel(): Promise<void> {
           {{ generationStore.progress }}%
         </span>
         <button
-          v-if="generationStore.isGenerating"
+          v-if="generationStore.isGenerating && !isCancelled"
           type="button"
           class="rounded-md border border-gray-700 px-3 py-1 text-xs font-medium text-gray-300 hover:border-red-500 hover:text-red-400 transition-colors disabled:opacity-50"
           :disabled="generationStore.sessionId === null"
